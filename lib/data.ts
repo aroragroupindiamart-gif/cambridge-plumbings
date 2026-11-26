@@ -1,6 +1,6 @@
-import locationsRaw from "./data/locations-enriched.json";
-import servicesRaw from "./data/services.json";
-import { LAUNCH_DATE } from "./config";
+import locationsRaw from "./data/locations-enriched.json" with { type: "json" };
+import servicesRaw from "./data/services.json" with { type: "json" };
+import { DRIP_MODE, LAUNCH_DATE } from "./config";
 
 export interface Service {
   id: number;
@@ -23,6 +23,7 @@ export interface Location {
   tier: number;
   water_hardness_ppm: number;
   water_hardness_desc: string;
+  median_home_year: number;
   median_home_age: number;
   pct_pre_1975_homes: number;
   dominant_pipe_era: string;
@@ -30,7 +31,15 @@ export interface Location {
   climate_zone: string;
   municipal_psi_standard: string;
   water_district_name: string;
+  water_district_verified?: boolean;
   permit_authority: string;
+  data_sources?: {
+    median_home_year: string;
+    water_hardness: string;
+    climate_frost: string;
+    permit_authority: string;
+    water_district: string;
+  };
 }
 
 export interface StateRow {
@@ -137,18 +146,29 @@ export async function getService(serviceSlug: string): Promise<Service | null> {
   return serviceBySlug.get(serviceSlug) ?? null;
 }
 
-export async function getServicesByLocationTier(_tier: number): Promise<Service[]> {
-  return ALL_SERVICES;
+export async function getServicesByLocationTier(tier: number): Promise<Service[]> {
+  if (DRIP_MODE === "all") {
+    return ALL_SERVICES;
+  }
+  // Tier 1 (major metros): up to 150 services
+  // Tier 2 (mid-sized cities): up to 75 services
+  // Tier 3 (rural / small towns): up to 25 services
+  const maxByTier = tier === 1 ? 150 : tier === 2 ? 75 : 25;
+  const dripCount = getDripServicesCount();
+  const allowedCount = Math.min(maxByTier, dripCount);
+  return ALL_SERVICES.slice(0, allowedCount);
 }
 
 export async function getServicesByLocation(locationId: number): Promise<Service[]> {
   const loc = locationById.get(locationId);
   if (!loc) return [];
-  return ALL_SERVICES;
+  return getServicesByLocationTier(loc.tier);
 }
 
-export async function isServiceAllowedForTier(_serviceId: number, _locationTier: number): Promise<boolean> {
-  return true;
+export async function isServiceAllowedForTier(serviceId: number, locationTier: number): Promise<boolean> {
+  if (DRIP_MODE === "all") return true;
+  const maxByTier = locationTier === 1 ? 150 : locationTier === 2 ? 75 : 25;
+  return serviceId <= maxByTier;
 }
 
 export async function getSiblingServices(locationId: number, serviceId: number, limit = 5): Promise<Service[]> {
@@ -170,9 +190,9 @@ export async function getNearbyLocations(locationId: number, stateCode: string, 
 }
 
 /* ================================================================
- * 16-WEEK PROGRESSIVE CRAWL-BUDGET DRIP ENGINE
- * Prevents queue clogging & algorithmic suppression by matching
- * natural domain authority growth over 112 days (16 weeks).
+ * 24-WEEK (6-MONTH) PROGRESSIVE CRAWL-BUDGET DRIP ENGINE
+ * Script A (NEXT_PUBLIC_DRIP_MODE="all"): Exposes all ~337k pages Day 1.
+ * Script B (NEXT_PUBLIC_DRIP_MODE="progressive", default): 168-day ramp.
  * ================================================================ */
 
 export function getDaysElapsed(): number {
@@ -183,71 +203,80 @@ export function getDaysElapsed(): number {
 }
 
 /**
- * 16-Week Progressive Metro Growth:
- * - Weeks 1-2   (Days 0-14)  : Top 100 Metros
- * - Weeks 3-4   (Days 15-28) : Top 250 Cities
- * - Weeks 5-6   (Days 29-42) : Top 500 Cities
- * - Weeks 7-8   (Days 43-56) : Top 800 Cities
- * - Weeks 9-10  (Days 57-70) : Top 1,200 Cities
- * - Weeks 11-12 (Days 71-84) : Top 1,600 Cities
- * - Weeks 13-14 (Days 85-98) : Top 2,000 Cities
- * - Weeks 15-16+ (Days 99+)  : All 2,249 Cities
+ * 24-Week (6-Month) Progressive Metro Growth:
+ * - Weeks 1-3   (Days 0-20)   : Top 60-100 Metros
+ * - Weeks 4-6   (Days 21-41)  : Top 100-250 Cities
+ * - Weeks 7-9   (Days 42-62)  : Top 250-500 Cities
+ * - Weeks 10-12 (Days 63-83)  : Top 500-800 Cities
+ * - Weeks 13-15 (Days 84-104) : Top 800-1,200 Cities
+ * - Weeks 16-18 (Days 105-125): Top 1,200-1,600 Cities
+ * - Weeks 19-21 (Days 126-146): Top 1,600-2,000 Cities
+ * - Weeks 22-24 (Days 147-167): Top 2,000-2,249 Cities
+ * - Day 168+    (Month 6+)    : All 2,249 Cities
  */
 export function getDripLocationsCount(days = getDaysElapsed()): number {
+  if (DRIP_MODE === "all") {
+    return POPULATION_SORTED_LOCATIONS.length;
+  }
+
   const envCount = process.env.NEXT_PUBLIC_DRIP_COUNT;
   if (envCount && !isNaN(Number(envCount))) {
     return Math.min(Number(envCount), POPULATION_SORTED_LOCATIONS.length);
   }
 
-  if (days < 14) {
-    return Math.min(60 + Math.floor(days * 3), 100);
-  }
-  if (days < 28) {
-    return Math.min(100 + Math.floor((days - 14) * 11), 250);
+  if (days < 21) {
+    return Math.min(60 + Math.floor(days * 2), 100);
   }
   if (days < 42) {
-    return Math.min(250 + Math.floor((days - 28) * 18), 500);
+    return Math.min(100 + Math.floor((days - 21) * 7), 250);
   }
-  if (days < 56) {
-    return Math.min(500 + Math.floor((days - 42) * 21), 800);
-  }
-  if (days < 70) {
-    return Math.min(800 + Math.floor((days - 56) * 29), 1200);
+  if (days < 63) {
+    return Math.min(250 + Math.floor((days - 42) * 12), 500);
   }
   if (days < 84) {
-    return Math.min(1200 + Math.floor((days - 70) * 29), 1600);
+    return Math.min(500 + Math.floor((days - 63) * 14), 800);
   }
-  if (days < 98) {
-    return Math.min(1600 + Math.floor((days - 84) * 29), 2000);
+  if (days < 105) {
+    return Math.min(800 + Math.floor((days - 84) * 19), 1200);
   }
-  if (days < 112) {
-    return Math.min(2000 + Math.floor((days - 98) * 18), POPULATION_SORTED_LOCATIONS.length);
+  if (days < 126) {
+    return Math.min(1200 + Math.floor((days - 105) * 19), 1600);
+  }
+  if (days < 147) {
+    return Math.min(1600 + Math.floor((days - 126) * 19), 2000);
+  }
+  if (days < 168) {
+    return Math.min(2000 + Math.floor((days - 147) * 12), POPULATION_SORTED_LOCATIONS.length);
   }
 
   return POPULATION_SORTED_LOCATIONS.length;
 }
 
 /**
- * 16-Week Progressive Service Expansion:
- * - Weeks 1-2   (Days 0-14)  : Core 10 High-Intent Emergency Services
- * - Weeks 3-4   (Days 15-28) : Top 15 Services
- * - Weeks 5-6   (Days 29-42) : Top 25 Services
- * - Weeks 7-8   (Days 43-56) : Top 35 Services
- * - Weeks 9-10  (Days 57-70) : Top 50 Services
- * - Weeks 11-12 (Days 71-84) : Top 75 Services
- * - Weeks 13-14 (Days 85-98) : Top 100 Services
- * - Weeks 15-16 (Days 99-112): Top 125 Services
- * - Day 112+ (Week 16+)      : All 150 Services (Full Inventory)
+ * 24-Week (6-Month) Progressive Service Expansion:
+ * - Weeks 1-3   (Days 0-20)   : Core 10 High-Intent Emergency Services
+ * - Weeks 4-6   (Days 21-41)  : Top 15 Services
+ * - Weeks 7-9   (Days 42-62)  : Top 25 Services
+ * - Weeks 10-12 (Days 63-83)  : Top 35 Services
+ * - Weeks 13-15 (Days 84-104) : Top 50 Services
+ * - Weeks 16-18 (Days 105-125): Top 75 Services
+ * - Weeks 19-21 (Days 126-146): Top 100 Services
+ * - Weeks 22-24 (Days 147-167): Top 125 Services
+ * - Day 168+    (Month 6+)    : All 150 Services
  */
 export function getDripServicesCount(days = getDaysElapsed()): number {
-  if (days < 14) return 10;
-  if (days < 28) return 15;
-  if (days < 42) return 25;
-  if (days < 56) return 35;
-  if (days < 70) return 50;
-  if (days < 84) return 75;
-  if (days < 98) return 100;
-  if (days < 112) return 125;
+  if (DRIP_MODE === "all") {
+    return ALL_SERVICES.length;
+  }
+
+  if (days < 21) return 10;
+  if (days < 42) return 15;
+  if (days < 63) return 25;
+  if (days < 84) return 35;
+  if (days < 105) return 50;
+  if (days < 126) return 75;
+  if (days < 147) return 100;
+  if (days < 168) return 125;
   return ALL_SERVICES.length;
 }
 
@@ -263,7 +292,9 @@ export async function getDripServices(): Promise<Service[]> {
 
 export async function isLocationAllowed(stateCode: string, placeSlug: string): Promise<boolean> {
   const loc = await getLocation(stateCode, placeSlug);
-  return loc !== null;
+  if (!loc) return false;
+  const dripLocs = await getDripLocations();
+  return dripLocs.some((l) => l.id === loc.id);
 }
 
 export async function getDripLocationsByState(stateCode: string): Promise<Location[]> {
@@ -273,7 +304,14 @@ export async function getDripLocationsByState(stateCode: string): Promise<Locati
 
 export async function isLocationAndServiceAllowed(stateCode: string, placeSlug: string, serviceSlug: string): Promise<boolean> {
   const [loc, svc] = await Promise.all([getLocation(stateCode, placeSlug), getService(serviceSlug)]);
-  return loc !== null && svc !== null;
+  if (!loc || !svc) return false;
+
+  const dripLocs = await getDripLocations();
+  const isLocDripped = dripLocs.some((l) => l.id === loc.id);
+  if (!isLocDripped) return false;
+
+  const allowedServices = await getServicesByLocationTier(loc.tier);
+  return allowedServices.some((s) => s.id === svc.id);
 }
 
 export async function getDripStates(): Promise<StateRow[]> {

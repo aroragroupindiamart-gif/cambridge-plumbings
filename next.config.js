@@ -5,6 +5,15 @@ const nextConfig = {
   async headers() {
     return [
       {
+        source: "/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=3600, s-maxage=604800, stale-while-revalidate=2592000",
+          },
+        ],
+      },
+      {
         source: "/_next/static/:path*",
         headers: [
           {
@@ -23,7 +32,7 @@ const nextConfig = {
         ],
       },
       {
-        source: "/sitemap/:path*",
+        source: "/sitemap-main.xml",
         headers: [
           {
             key: "Cache-Control",
@@ -32,11 +41,11 @@ const nextConfig = {
         ],
       },
       {
-        source: "/:path*",
+        source: "/sitemap/:path*",
         headers: [
           {
             key: "Cache-Control",
-            value: "public, max-age=0, must-revalidate",
+            value: "public, max-age=0, must-revalidate, no-cache",
           },
         ],
       },
@@ -92,11 +101,6 @@ const nextConfig = {
       {
         source: "/cast-iron-pipe-replacement",
         destination: "/cast-iron-galvanized-pipe-replacement",
-        permanent: true,
-      },
-      {
-        source: "/sitemap/:path*",
-        destination: "/sitemap.xml",
         permanent: true,
       },
     ];
