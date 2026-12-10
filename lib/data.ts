@@ -49,7 +49,29 @@ export interface StateRow {
   page_count: number;
 }
 
-const ALL_LOCATIONS = locationsRaw as unknown as Location[];
+export const DATA_SOURCES = {
+  median_home_year: "Census ACS 5-Year Survey (Table B25035)",
+  water_hardness: "USGS National Water Quality Assessment (NAWQA)",
+  climate_frost: "NOAA National Centers for Environmental Information",
+  permit_authority: "Municipal Code / Building Department",
+  water_district_verified: "Verified Municipal Authority",
+  water_district_unverified: "Modelled Regional Utility",
+};
+
+const CURRENT_YEAR = 2026;
+const ALL_LOCATIONS = (locationsRaw as unknown as Location[]).map((l) => ({
+  ...l,
+  median_home_age: Math.max(1, CURRENT_YEAR - (l.median_home_year || 1980)),
+  data_sources: {
+    median_home_year: DATA_SOURCES.median_home_year,
+    water_hardness: DATA_SOURCES.water_hardness,
+    climate_frost: DATA_SOURCES.climate_frost,
+    permit_authority: l.permit_authority ? DATA_SOURCES.permit_authority : "Modelled",
+    water_district: l.water_district_verified
+      ? DATA_SOURCES.water_district_verified
+      : DATA_SOURCES.water_district_unverified,
+  },
+}));
 const ALL_SERVICES  = servicesRaw  as unknown as Service[];
 
 // Sort all US locations by population descending (Tier 1 Metro Priority)
